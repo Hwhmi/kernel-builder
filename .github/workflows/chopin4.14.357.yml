@@ -1,14 +1,14 @@
-name: Ares 4.14 内核构建
+name: chopin 4.14.357 内核构建
 
 env:
   TZ: Asia/Shanghai
 
   # ── 内核源码 ──
-  KERNEL_NAME: Ares-4.14-KVM-Proton-release
-  KERNEL_REPO: https://github.com/seriaTvT/kernel_mt6893
-  KERNEL_BRANCH: chopin_kvm
-  KERNEL_DEVICE: ares
-  DEFCONFIG_NAME: ares_defconfig
+  KERNEL_NAME: 4.14.357
+  KERNEL_REPO: https://github.com/Hwhmi/kernel_xiaomi_mt6891chopin.git
+  KERNEL_BRANCH: chopin_16
+  KERNEL_DEVICE: chopin
+  DEFCONFIG_NAME: chopin_defconfig
 
   # ── 工具链 ──
   # 实际工具链（AOSP Clang 12.0.5 r416183b，纯 LLVM 构建）
@@ -29,7 +29,7 @@ env:
   FAKE_COMPILER: ${{ inputs.fake_compiler }}
 
   # ── ccache ──
-  CCACHE_KEY: ccache-ares-4.14-a16
+  CCACHE_KEY: ccache-chopin-4.14-a16
 
 on:
   workflow_dispatch:
