@@ -6,7 +6,7 @@ env:
   # ── 内核源码 ──
   KERNEL_NAME: 6.18.32
   KERNEL_REPO: https://github.com/Hwhmi/android_kernel_6893-6.18beta.git
-  KERNEL_BRANCH: android-6.18
+  KERNEL_BRANCH: android17-6.18
   KERNEL_DEVICE: chopin
   DEFCONFIG_NAME: gki_defconfig
 
@@ -137,7 +137,7 @@ jobs:
           sudo sed -i '/azure.archive.ubuntu.com/d' /etc/apt/apt-mirrors.txt
           sudo apt-get update
           sudo apt-get install -y build-essential bc \
-            libssl-dev libfl-dev curl git ccache python2 python2-dev zip unzip
+            libssl-dev libfl-dev curl git ccache python3 python3-pip zip unzip
 
       # ── 2. 克隆内核源码 ──
       - name: 克隆内核源码
@@ -151,12 +151,20 @@ jobs:
       - name: 获取工具链
         run: |
           mkdir -p aosp-clang
-          # 下载 AOSP Clang 12.0.5 (r416183b)，从本仓库 Release 镜像获取
-          CLANG_URL="https://github.com/seriaTvT/kernel-builder-chopin/releases/download/Toolchain/linux-x86-bd96dfe349c962681f0e5388af874c771ef96670-clang-r416183b.tar.gz"
+          # AOSP Clang 18.0.x (r510928) — 6.18 要求 LLVM >= 15, clang12 编不过
+          CLANG_URL="https://github.com/cctv18/oneplus_sm8650_toolchain/releases/download/LLVM-Clang18-r510928/clang-r510928.zip"
           for i in 1 2 3; do
-            wget -qO clang.tar.gz "$CLANG_URL" && break || { echo "下载失败，重试 $i/3..."; sleep 15; }
+            wget -qO clang.zip "$CLANG_URL" && break || { echo "下载失败，重试 $i/3..."; sleep 15; }
           done
-          tar -xf clang.tar.gz -C aosp-clang
+          unzip -q clang.zip -d clangtmp
+          # zip 内层可能多套一层目录，展平到 aosp-clang
+          if [ -d clangtmp/bin ]; then
+            mv clangtmp/* aosp-clang/
+          else
+            d=$(find clangtmp -maxdepth 2 -type d -name bin | head -1 | xargs dirname)
+            mv "$d"/* aosp-clang/
+          fi
+          echo "clang 版本: $(aosp-clang/bin/clang --version | head -1)"
 
           # AOSP GCC 4.9 binutils（与 vendor/lineage kernel.mk 保持一致）
           # 顶层 Makefile 为 clang 无条件附加 -no-integrated-as，汇编器与
@@ -171,6 +179,7 @@ jobs:
 
           # 导入环境变量
           echo "${{ github.workspace }}/aosp-clang/bin" >> $GITHUB_PATH
+          echo "LD_LIBRARY_PATH=${{ github.workspace }}/aosp-clang/lib:${LD_LIBRARY_PATH:-}" >> $GITHUB_ENV
           echo "${{ github.workspace }}/gcc-aarch64-4.9/bin" >> $GITHUB_PATH
           echo "${{ github.workspace }}/gcc-arm-4.9/bin" >> $GITHUB_PATH
 
@@ -489,7 +498,8 @@ jobs:
             sed -i "s|\"\$CC_VERSION, \$LD_VERSION\"|\"${ESCAPED_COMPILER}\"|" scripts/mkcompile_h
           fi
 
-      # ── 8. 编译内核 ──
+
+      # ── 7. 编译内核 ──
       - name: 生成 defconfig
         working-directory: ${{ env.KERNEL_NAME }}
         run: |
@@ -513,6 +523,7 @@ jobs:
             CROSS_COMPILE_ARM32=arm-linux-androideabi- \
             CROSS_COMPILE_COMPAT=arm-linux-androideabi- \
             LD=ld.lld \
+            LLVM=1 \
             ${{ env.DEFCONFIG_NAME }}
 
       - name: 编译内核与设备树
@@ -540,6 +551,7 @@ jobs:
             CROSS_COMPILE_ARM32=arm-linux-androideabi- \
             CROSS_COMPILE_COMPAT=arm-linux-androideabi- \
             LD=ld.lld \
+            LLVM=1 \
             Image dtbs
 
       - name: 输出 ccache 统计
