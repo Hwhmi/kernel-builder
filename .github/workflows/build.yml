@@ -499,48 +499,6 @@ jobs:
             sed -i "s|\"\$CC_VERSION, \$LD_VERSION\"|\"${ESCAPED_COMPILER}\"|" scripts/mkcompile_h
           fi
 
-      # ── 7.5 应用 chopin 6.18 内建驱动补丁 ──
-      - name: 应用 chopin 内建驱动补丁
-        working-directory: ${{ env.KERNEL_NAME }}
-        run: |
-          set -e
-          PATCH_DIR="${{ github.workspace }}/chopin-patches"
-          mkdir -p "$PATCH_DIR"
-          # 从本仓库的 patches/6.18/ 目录读取（需先把补丁提交到 kernel-builder 仓库）
-          REPO_PATCH="${{ github.workspace }}/patches/6.18"
-          if [ -d "$REPO_PATCH" ]; then
-            cp "$REPO_PATCH"/*.patch "$PATCH_DIR"/
-          fi
-          shopt -s nullglob
-          n=0
-          for p in $(ls "$PATCH_DIR"/*.patch 2>/dev/null | sort); do
-            if git apply --reverse --check "$p" >/dev/null 2>&1; then
-              echo "已应用，跳过: $(basename $p)"
-              continue
-            fi
-            git apply "$p" && { echo "应用成功: $(basename $p)"; n=$((n+1)); } || {
-              echo "::error::补丁应用失败: $(basename $p)"; exit 1; }
-          done
-          echo "共应用 $n 个 chopin 补丁"
-
-          # 打开 chopin 驱动必需的 config（gki_defconfig 默认没有）
-          DEFCONFIG="arch/${{ env.ARCH }}/configs/${{ env.DEFCONFIG_NAME }}"
-          if [ -n "$(tail -c1 "$DEFCONFIG")" ]; then echo >> "$DEFCONFIG"; fi
-          cat >> "$DEFCONFIG" << 'CFGEOF'
-
-          # ===== chopin 6.18 built-in drivers =====
-          CONFIG_ARCH_MEDIATEK=y
-          CONFIG_DRM_MEDIATEK=y
-          CONFIG_DRM_MIPI_DSI=y
-          CONFIG_DRM_PANEL=y
-          CONFIG_MTK_MMSYS=y
-          CONFIG_DRM_PANEL_K10A_CHOPIN=y
-          CONFIG_TOUCHSCREEN_NT36xxx_HOSTDL_SPI=y
-          CONFIG_CHOPIN_ADC_BATTERY=y
-          CONFIG_MI_DISP=y
-          CONFIG_MI_DISP_NOTIFIER=y
-          CFGEOF
-
       # ── 8. 编译内核 ──
       - name: 生成 defconfig
         working-directory: ${{ env.KERNEL_NAME }}
