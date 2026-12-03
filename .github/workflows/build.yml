@@ -4,11 +4,11 @@ env:
   TZ: Asia/Shanghai
 
   # ── 内核源码 ──
-  KERNEL_NAME: 4.19
-  KERNEL_REPO: https://github.com/Hwhmi/android_kernel_xiaomi_chopin-4.19.git
-  KERNEL_BRANCH: lineage-24.0
+  KERNEL_NAME: 6.18.32
+  KERNEL_REPO: https://github.com/Hwhmi/android_kernel_6893-6.18beta.git
+  KERNEL_BRANCH: android-6.18
   KERNEL_DEVICE: chopin
-  DEFCONFIG_NAME: chopin_miui_defconfig
+  DEFCONFIG_NAME: gki_defconfig
 
   # ── 工具链 ──
   # 实际工具链（AOSP Clang 12.0.5 r416183b，纯 LLVM 构建）
