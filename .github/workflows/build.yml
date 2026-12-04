@@ -587,14 +587,26 @@ jobs:
           fi
           echo "内核镜像校验通过: ${BOOT_DIR}/Image"
 
-          # 寻找编译出的所有 dtb 文件并合并为单文件 dtb
-          find "${{ env.OUT_DIR }}/arch/${{ env.ARCH }}/boot/dts/" -name "*.dtb" -type f -exec cat {} + > "${BOOT_DIR}/dtb"
-
-          if [[ ! -s "${BOOT_DIR}/dtb" ]]; then
-            echo "::error::未找到编译出的 DTB 文件，构建失败"
+          # 只取本机的 chopin dtb。绝不能把 dts 目录下所有 dtb 拼成一个：
+          # bootloader/内核只读文件里第一个 fdt blob，拼起来第一个不是 chopin，
+          # 内核会用错设备树 → 找不到硬件 → watchdog 复位（现象：亮 logo 后十几秒重启）。
+          # 通用匹配 mt6893*chopin*.dtb（4.19 的 mt6893-chopin-miui / 6.18 的 mt6893-xiaomi-chopin 都命中）。
+          mapfile -t CHOPIN_DTB_LIST < <(find "${BOOT_DIR}/dts/mediatek" -maxdepth 1 -name 'mt6893*chopin*.dtb' -type f 2>/dev/null)
+          if [[ ${#CHOPIN_DTB_LIST[@]} -eq 0 ]]; then
+            echo "::error::未找到 chopin dtb (mt6893*chopin*.dtb)，构建失败"
+            exit 1
+          elif [[ ${#CHOPIN_DTB_LIST[@]} -gt 1 ]]; then
+            echo "::error::找到多个 chopin dtb，请明确指定: ${CHOPIN_DTB_LIST[*]}"
             exit 1
           fi
-          echo "DTB 文件校验及合并通过: ${BOOT_DIR}/dtb"
+          CHOPIN_DTB="${CHOPIN_DTB_LIST[0]}"
+          cp -f "${CHOPIN_DTB}" "${BOOT_DIR}/dtb"
+          DTB_SIZE=$(stat -c%s "${BOOT_DIR}/dtb")
+          echo "DTB 校验通过: $(basename "${CHOPIN_DTB}") -> dtb (${DTB_SIZE} bytes)"
+          if [[ ${DTB_SIZE} -gt 2097152 ]]; then
+            echo "::error::dtb 超过 2MB (${DTB_SIZE} bytes)，疑似多个 dtb 被拼接，构建失败"
+            exit 1
+          fi
 
       - name: 打包 AnyKernel3
         if: inputs.use_anykernel
