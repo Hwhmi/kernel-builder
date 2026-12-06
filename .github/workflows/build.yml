@@ -627,6 +627,8 @@ jobs:
           fi
           if [ -f "${BOOT_DIR}/dtb" ]; then
             cp -f "${BOOT_DIR}/dtb" ./AnyKernel3/
+            # 阻止 AK3 把 dtb 分流到 vendor_boot，强制打进 boot.img
+            touch ./AnyKernel3/vendor_v3_setup
           fi
           if [ -f "${BOOT_DIR}/dtbo" ]; then
             cp -f "${BOOT_DIR}/dtbo" ./AnyKernel3/
@@ -638,6 +640,14 @@ jobs:
           cd AnyKernel3/
           zip -q -r "${{ github.workspace }}/${AK3_NAME}.zip" *
           echo "ak3name=${AK3_NAME}.zip" >> $GITHUB_OUTPUT
+                    if [ -f "${BOOT_DIR}/dtb" ]; then
+            cp -f "${BOOT_DIR}/dtb" ./AnyKernel3/
+            echo "=== dtb 校验 ==="
+            echo "size: $(stat -c%s ./AnyKernel3/dtb)"
+            echo "mt8183-ufsphy: $(strings ./AnyKernel3/dtb | grep -c 'mt8183-ufsphy')"
+            echo "mt6893-topckgen: $(strings ./AnyKernel3/dtb | grep -c 'mt6893-topckgen')"
+          fi
+
 
       # ── 12. 上传产物 ──
       - name: 上传 AnyKernel3 刷入包
