@@ -499,48 +499,6 @@ jobs:
             sed -i "s|\"\$CC_VERSION, \$LD_VERSION\"|\"${ESCAPED_COMPILER}\"|" scripts/mkcompile_h
           fi
 
-      # ── 7.5 应用 chopin 6.18 内建驱动补丁 ──
-      - name: 应用 chopin 内建驱动补丁
-        working-directory: ${{ env.KERNEL_NAME }}
-        run: |
-          set -e
-          PATCH_DIR="${{ github.workspace }}/chopin-patches"
-          mkdir -p "$PATCH_DIR"
-          # 从本仓库的 patches/6.18/ 目录读取（需先把补丁提交到 kernel-builder 仓库）
-          REPO_PATCH="${{ github.workspace }}/patches/6.18"
-          if [ -d "$REPO_PATCH" ]; then
-            cp "$REPO_PATCH"/*.patch "$PATCH_DIR"/
-          fi
-          shopt -s nullglob
-          n=0
-          for p in $(ls "$PATCH_DIR"/*.patch 2>/dev/null | sort); do
-            if git apply --reverse --check "$p" >/dev/null 2>&1; then
-              echo "已应用，跳过: $(basename $p)"
-              continue
-            fi
-            git apply "$p" && { echo "应用成功: $(basename $p)"; n=$((n+1)); } || {
-              echo "::error::补丁应用失败: $(basename $p)"; exit 1; }
-          done
-          echo "共应用 $n 个 chopin 补丁"
-
-          # 打开 chopin 驱动必需的 config（gki_defconfig 默认没有）
-          DEFCONFIG="arch/${{ env.ARCH }}/configs/${{ env.DEFCONFIG_NAME }}"
-          if [ -n "$(tail -c1 "$DEFCONFIG")" ]; then echo >> "$DEFCONFIG"; fi
-          cat >> "$DEFCONFIG" << 'CFGEOF'
-
-          # ===== chopin 6.18 built-in drivers =====
-          CONFIG_ARCH_MEDIATEK=y
-          CONFIG_DRM_MEDIATEK=y
-          CONFIG_DRM_MIPI_DSI=y
-          CONFIG_DRM_PANEL=y
-          CONFIG_MTK_MMSYS=y
-          CONFIG_DRM_PANEL_K10A_CHOPIN=y
-          CONFIG_TOUCHSCREEN_NT36xxx_HOSTDL_SPI=y
-          CONFIG_CHOPIN_ADC_BATTERY=y
-          CONFIG_MI_DISP=y
-          CONFIG_MI_DISP_NOTIFIER=y
-          CFGEOF
-
       # ── 8. 编译内核 ──
       - name: 生成 defconfig
         working-directory: ${{ env.KERNEL_NAME }}
@@ -629,14 +587,26 @@ jobs:
           fi
           echo "内核镜像校验通过: ${BOOT_DIR}/Image"
 
-          # 寻找编译出的所有 dtb 文件并合并为单文件 dtb
-          find "${{ env.OUT_DIR }}/arch/${{ env.ARCH }}/boot/dts/" -name "*.dtb" -type f -exec cat {} + > "${BOOT_DIR}/dtb"
-
-          if [[ ! -s "${BOOT_DIR}/dtb" ]]; then
-            echo "::error::未找到编译出的 DTB 文件，构建失败"
+          # 只取本机的 chopin dtb。绝不能把 dts 目录下所有 dtb 拼成一个：
+          # bootloader/内核只读文件里第一个 fdt blob，拼起来第一个不是 chopin，
+          # 内核会用错设备树 → 找不到硬件 → watchdog 复位（现象：亮 logo 后十几秒重启）。
+          # 通用匹配 mt6893*chopin*.dtb（4.19 的 mt6893-chopin-miui / 6.18 的 mt6893-xiaomi-chopin 都命中）。
+          mapfile -t CHOPIN_DTB_LIST < <(find "${BOOT_DIR}/dts/mediatek" -maxdepth 1 -name 'mt6893*chopin*.dtb' -type f 2>/dev/null)
+          if [[ ${#CHOPIN_DTB_LIST[@]} -eq 0 ]]; then
+            echo "::error::未找到 chopin dtb (mt6893*chopin*.dtb)，构建失败"
+            exit 1
+          elif [[ ${#CHOPIN_DTB_LIST[@]} -gt 1 ]]; then
+            echo "::error::找到多个 chopin dtb，请明确指定: ${CHOPIN_DTB_LIST[*]}"
             exit 1
           fi
-          echo "DTB 文件校验及合并通过: ${BOOT_DIR}/dtb"
+          CHOPIN_DTB="${CHOPIN_DTB_LIST[0]}"
+          cp -f "${CHOPIN_DTB}" "${BOOT_DIR}/dtb"
+          DTB_SIZE=$(stat -c%s "${BOOT_DIR}/dtb")
+          echo "DTB 校验通过: $(basename "${CHOPIN_DTB}") -> dtb (${DTB_SIZE} bytes)"
+          if [[ ${DTB_SIZE} -gt 2097152 ]]; then
+            echo "::error::dtb 超过 2MB (${DTB_SIZE} bytes)，疑似多个 dtb 被拼接，构建失败"
+            exit 1
+          fi
 
       - name: 打包 AnyKernel3
         if: inputs.use_anykernel
@@ -656,7 +626,13 @@ jobs:
             cp -f "${BOOT_DIR}/Image.gz" ./AnyKernel3/
           fi
           if [ -f "${BOOT_DIR}/dtb" ]; then
-            cp -f "${BOOT_DIR}/dtb" ./AnyKernel3/
+            cp -f "${BOOT_DIR}/dtb" ./AnyKernel3/dtb
+            # 阻止 AK3 把 dtb 分流到 vendor_boot，强制打进 boot.img
+            touch ./AnyKernel3/vendor_v3_setup
+            echo "=== dtb 校验 ==="
+            echo "size: $(stat -c%s ./AnyKernel3/dtb)"
+            echo "mt8183-ufsphy: $(strings ./AnyKernel3/dtb | grep -c 'mt8183-ufsphy')"
+            echo "mt6893-topckgen: $(strings ./AnyKernel3/dtb | grep -c 'mt6893-topckgen')"
           fi
           if [ -f "${BOOT_DIR}/dtbo" ]; then
             cp -f "${BOOT_DIR}/dtbo" ./AnyKernel3/
@@ -664,6 +640,10 @@ jobs:
           if [ -f "${BOOT_DIR}/dtbo.img" ]; then
             cp -f "${BOOT_DIR}/dtbo.img" ./AnyKernel3/
           fi
+
+          cd AnyKernel3/
+          zip -q -r "${{ github.workspace }}/${AK3_NAME}.zip" *
+          echo "ak3name=${AK3_NAME}.zip" >> $GITHUB_OUTPUT
 
       # ── 12. 上传产物 ──
       - name: 上传 AnyKernel3 刷入包
