@@ -4,11 +4,11 @@ env:
   TZ: Asia/Shanghai
 
   # ── 内核源码 ──
-  KERNEL_NAME: 6.18.32
-  KERNEL_REPO: https://github.com/Hwhmi/android_kernel_6893-6.18beta.git
-  KERNEL_BRANCH: android17-6.18
+  KERNEL_NAME: 4.19.325
+  KERNEL_REPO: https://github.com/Hwhmi/android_kernel_xiaomi_chopin-4.19.git
+  KERNEL_BRANCH: lineage-24.0
   KERNEL_DEVICE: chopin
-  DEFCONFIG_NAME: gki_defconfig
+  DEFCONFIG_NAME: chopin_miui_defconfig
 
   # ── 工具链 ──
   # 实际工具链（AOSP Clang 12.0.5 r416183b，纯 LLVM 构建）
@@ -629,10 +629,6 @@ jobs:
             cp -f "${BOOT_DIR}/dtb" ./AnyKernel3/dtb
             # 阻止 AK3 把 dtb 分流到 vendor_boot，强制打进 boot.img
             touch ./AnyKernel3/vendor_v3_setup
-            echo "=== dtb 校验 ==="
-            echo "size: $(stat -c%s ./AnyKernel3/dtb)"
-            echo "mt8183-ufsphy: $(strings ./AnyKernel3/dtb | grep -c 'mt8183-ufsphy')"
-            echo "mt6893-topckgen: $(strings ./AnyKernel3/dtb | grep -c 'mt6893-topckgen')"
           fi
           if [ -f "${BOOT_DIR}/dtbo" ]; then
             cp -f "${BOOT_DIR}/dtbo" ./AnyKernel3/
@@ -668,67 +664,6 @@ jobs:
         with:
           name: ${{ steps.prepare_image.outputs.dtb_name }}
           path: ${{ env.OUT_DIR }}/arch/${{ env.ARCH }}/boot/dtb
-          if-no-files-found: error
-          retention-days: 7
-
-      # ── 12b. 打包全部编译出的 ko（为 GKI 模块化做准备）──
-      - name: 打包内核模块 ko（全部）
-        id: pack_ko
-        run: |
-          BUILDDATE="${{ steps.setup_env.outputs.builddate }}"
-          SUFFIX="${{ inputs.kernel_suffix }}"
-          SUFFIX_STR="${SUFFIX:+-${SUFFIX}}"
-          KO_NAME="modules-${{ env.KERNEL_DEVICE }}-${{ env.KERNEL_NAME }}${SUFFIX_STR}-${BUILDDATE}"
-
-          # 按 camellia AK3 的 base/lib/modules/ 结构打包，下载后直接解压覆盖
-          PKGROOT="${{ github.workspace }}/modules-pkg"
-          MODDIR="$PKGROOT/base/lib/modules"
-          rm -rf "$PKGROOT"
-          mkdir -p "$MODDIR"
-
-          # 收集 OUT_DIR 下所有 *.ko（平铺到 lib/modules/，与 GKI vendor ramdisk 布局一致）
-          mapfile -t KO_LIST < <(find "${{ env.OUT_DIR }}" -name '*.ko' -type f 2>/dev/null | sort)
-          if [ ${#KO_LIST[@]} -eq 0 ]; then
-            echo "::error::未找到任何编译产物 ko，请确认已 make modules 且 Kconfig 有 =m 项"
-            exit 1
-          fi
-          for f in "${KO_LIST[@]}"; do
-            cp -f "$f" "$MODDIR/"
-          done
-
-          # 重名检测：不同目录若有同名 ko 会互相覆盖，告警出来
-          DUP="$(printf '%s\n' "${KO_LIST[@]}" | xargs -n1 basename | sort | uniq -d)"
-          [ -n "$DUP" ] && echo "::warning::发现重名 ko（后编译的会覆盖先编译的）: $DUP"
-
-          # first-stage init 加载清单：UFS 两个排最前（PHY 在前、host 在后，当前启动必需），
-          # 其余 ko 按文件名跟上，为以后逐个 GKI 化/modules.load 裁剪留全量清单。
-          PRIORITY="phy-mtk-ufs.ko ufs-mediatek.ko"
-          : > "$MODDIR/modules.load"
-          for p in $PRIORITY; do
-            [ -f "$MODDIR/$p" ] && echo "$p" >> "$MODDIR/modules.load"
-          done
-          for f in "${KO_LIST[@]}"; do
-            b="$(basename "$f")"
-            case " $PRIORITY " in *" $b "*) continue;; esac
-            echo "$b" >> "$MODDIR/modules.load"
-          done
-
-          # 简化依赖表：全部无外部依赖，与 modules.load 一一对应
-          : > "$MODDIR/modules.dep"
-          while IFS= read -r b; do echo "$b:" >> "$MODDIR/modules.dep"; done < "$MODDIR/modules.load"
-
-          echo "=== ko 包内容校验：共 ${#KO_LIST[@]} 个 ko ==="
-          ls -l "$MODDIR"
-
-          cd "$PKGROOT"
-          zip -q -r "${{ github.workspace }}/${KO_NAME}.zip" base
-          echo "koname=${KO_NAME}.zip" >> $GITHUB_OUTPUT
-
-      - name: 上传内核模块 ko 包
-        uses: actions/upload-artifact@v4
-        with:
-          name: ${{ steps.pack_ko.outputs.koname }}
-          path: ${{ github.workspace }}/${{ steps.pack_ko.outputs.koname }}
           if-no-files-found: error
           retention-days: 7
 
