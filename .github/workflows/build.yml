@@ -543,7 +543,7 @@ jobs:
             CROSS_COMPILE_COMPAT=arm-linux-androideabi- \
             LD=ld.lld \
             LLVM=1 \
-            Image dtbs modules
+            Image dtbs
 
       - name: 输出 ccache 统计
         if: inputs.ccache_enabled && always()
