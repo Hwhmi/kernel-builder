@@ -543,7 +543,7 @@ jobs:
             CROSS_COMPILE_COMPAT=arm-linux-androideabi- \
             LD=ld.lld \
             LLVM=1 \
-            Image dtbs
+            Image dtbs Image.gz-dtb
 
       - name: 输出 ccache 统计
         if: inputs.ccache_enabled && always()
@@ -599,6 +599,78 @@ jobs:
             exit 1
           fi
 
+      # ── 准备 magiskboot (x86_64) ──
+      - name: 准备 magiskboot (x86_64)
+        run: |
+          set -e
+          # Magisk APK 里自带各架构的 libmagiskboot.so，取 x86_64 那份当命令行工具用
+          wget -qO magisk.apk \
+            "https://github.com/topjohnwu/Magisk/releases/download/v27.0/Magisk-v27.0.apk"
+
+          mkdir -p mb
+          unzip -o -j magisk.apk 'lib/x86_64/*' -d mb
+
+          mv -f mb/libmagiskboot.so ./magiskboot
+          chmod +x ./magiskboot
+
+          # magiskboot 无参数时会打印用法并返回非 0，所以加 || true
+          ./magiskboot 2>&1 | head -5 || true
+
+      - name: 打包 boot.img
+        id: pack_boot
+        run: |
+          set -euo pipefail
+          BOOT_DIR="${{ env.OUT_DIR }}/arch/${{ env.ARCH }}/boot"
+          NAME="boot-${{ env.KERNEL_DEVICE }}-${{ env.KERNEL_NAME }}-$(date +%Y%m%d)"
+
+          # 1) 固定底子（原厂 boot.img）
+          wget -qO stock_boot.img "https://github.com/Hwhmi/kernel-builder/releases/download/stock/boot.img"
+          ls -l stock_boot.img
+
+          # 2) 解包
+          rm -rf work && mkdir -p work && cd work
+          ../magiskboot unpack -h ../stock_boot.img
+          echo "=== 底子内容 ==="; ls -l
+          STOCK_RD_MD5=$(md5sum ramdisk.cpio | cut -d' ' -f1)
+          echo "底子 ramdisk md5 = $STOCK_RD_MD5"
+
+          # 3) 换内核：优先 Image.gz-dtb（MTK appended dtb）
+          if [ -f "${BOOT_DIR}/Image.gz-dtb" ]; then
+            cp -f "${BOOT_DIR}/Image.gz-dtb" kernel
+            echo "✅ 使用 Image.gz-dtb"
+          else
+            gzip -9 -c "${BOOT_DIR}/Image" > /tmp/Image.gz
+            cat /tmp/Image.gz "${BOOT_DIR}/dtb" > kernel
+            echo "⚠️ 自制 Image.gz-dtb（gz + dtb 拼接）"
+          fi
+          rm -f dtb          # second 区留空（黄金包 second_size=0）
+
+          # 4) 重打
+          cd ..
+          ./magiskboot repack stock_boot.img "${NAME}.img" 2>&1 | tail -5 || true
+          # magiskboot 的工作目录是当前目录，所以先切回去再进 work 里 repack
+          cd work && ../magiskboot repack ../stock_boot.img "../${NAME}.img"
+          cd ..
+
+          # 5) 自检
+          SIZE=$(stat -c%s "${NAME}.img")
+          echo "=== 产物 header ==="
+          hexdump -C -n 48 "${NAME}.img"
+          echo "大小: ${SIZE} bytes"
+          if [ "$SIZE" -gt 134217728 ]; then echo "::error::超过 boot 分区大小 128MB"; exit 1; fi
+          RD_MD5=$(cd work && md5sum ramdisk.cpio | cut -d' ' -f1)
+          [ "$RD_MD5" = "$STOCK_RD_MD5" ] || { echo "::error::ramdisk 被改动了"; exit 1; }
+          echo "✅ ramdisk 未被改动"
+          echo "name=${NAME}.img" >> $GITHUB_OUTPUT
+
+      - name: 上传 boot.img
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.pack_boot.outputs.name }}
+          path: ${{ github.workspace }}/${{ steps.pack_boot.outputs.name }}
+          if-no-files-found: error
+          retention-days: 30
+
       - name: 打包 AnyKernel3
         if: inputs.use_anykernel
         id: pack_anykernel
@@ -618,8 +690,6 @@ jobs:
           fi
           if [ -f "${BOOT_DIR}/dtb" ]; then
             cp -f "${BOOT_DIR}/dtb" ./AnyKernel3/dtb
-            # 阻止 AK3 把 dtb 分流到 vendor_boot，强制打进 boot.img
-            touch ./AnyKernel3/vendor_v3_setup
           fi
           if [ -f "${BOOT_DIR}/dtbo" ]; then
             cp -f "${BOOT_DIR}/dtbo" ./AnyKernel3/
