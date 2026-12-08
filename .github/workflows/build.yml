@@ -533,17 +533,14 @@ jobs:
             export LOCALVERSION="-${{ inputs.kernel_suffix }}"
           fi
 
-          make -j$(nproc) \
+            make -j$(nproc) \
             O=${{ env.OUT_DIR }} \
             ARCH=${{ env.ARCH }} \
-            CC="${CC_CMD}" \
+            CC="clang" \
             CLANG_TRIPLE=aarch64-linux-gnu- \
             CROSS_COMPILE=aarch64-linux-android- \
             CROSS_COMPILE_ARM32=arm-linux-androideabi- \
-            CROSS_COMPILE_COMPAT=arm-linux-androideabi- \
-            LD=ld.lld \
-            LLVM=1 \
-            Image dtbs Image.gz-dtb
+            Image dtbs
 
       - name: 输出 ccache 统计
         if: inputs.ccache_enabled && always()
