@@ -5,8 +5,8 @@ env:
 
   # ── 内核源码 ──
   KERNEL_NAME: 4.19.325
-  KERNEL_REPO: https://github.com/Hwhmi/android_kernel_xiaomi_chopin-4.19.git
-  KERNEL_BRANCH: lineage-24.0
+  KERNEL_REPO: https://github.com/Hwhmi/Hwhm.git
+  KERNEL_BRANCH: chopin-4.19
   KERNEL_DEVICE: chopin
   DEFCONFIG_NAME: chopin_miui_defconfig
 
